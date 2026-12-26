@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "SteamWeb Legacy Chromium",
+  "version": "0.1.0",
+  "description": "Steam direction selector compatibility for legacy Chromium.",
+  "minimum_chrome_version": "109",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://steamcommunity.com/*",
+        "https://store.steampowered.com/*"
+      ],
+      "js": [
+        "inject.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "compat.js"
+      ],
+      "matches": [
+        "https://steamcommunity.com/*",
+        "https://store.steampowered.com/*"
+      ]
+    }
+  ]
+}
