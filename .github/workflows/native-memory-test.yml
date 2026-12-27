@@ -33,8 +33,8 @@ jobs:
           if (-not $core -or $core.Version.Major -ne 2 -or $assembly.ImageRuntimeVersion -notlike 'v2.0*') {
             throw "Not a CLR 2.0 build: $($assembly.ImageRuntimeVersion); $core"
           }
-          [Reflection.PortableExecutableKinds]$kind = 0
-          [Reflection.ImageFileMachine]$machine = 0
+          [Reflection.PortableExecutableKinds]$kind = [Reflection.PortableExecutableKinds]::ILOnly
+          [Reflection.ImageFileMachine]$machine = [Reflection.ImageFileMachine]::I386
           $assembly.ManifestModule.GetPEKind([ref]$kind, [ref]$machine)
           if ('${{ matrix.arch }}' -eq 'x86') {
             if ($machine -ne [Reflection.ImageFileMachine]::I386 -or -not ($kind -band [Reflection.PortableExecutableKinds]::Required32Bit)) { throw "Wrong x86 PE flags: $kind $machine" }
