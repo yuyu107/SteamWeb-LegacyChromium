@@ -1,0 +1,86 @@
+name: NativeMemory Win7 build and release
+on:
+  push:
+    branches: [release-native-memory-v0.2.0, main]
+    paths:
+      - 'native-memory/**'
+      - '.github/workflows/native-memory-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile .NET Framework 3.5 WinForms
+        shell: pwsh
+        run: |
+          dotnet build native-memory/SteamWebNativeMemory.csproj -c Release -p:PlatformTarget=${{ matrix.arch }} -o dist
+          if ($LASTEXITCODE -ne 0) { throw "Build failed: $LASTEXITCODE" }
+      - name: Verify CLR and PE architecture
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/SteamWebNativeMemory.exe').Path
+          $assembly = [Reflection.Assembly]::ReflectionOnlyLoadFrom($exe)
+          if ($assembly.GetName().Version.ToString() -ne "0.2.0.0") { throw "Unexpected assembly version" }
+          $core = $assembly.GetReferencedAssemblies() | Where-Object { $_.Name -eq 'mscorlib' }
+          if (-not $core -or $core.Version.Major -ne 2 -or $assembly.ImageRuntimeVersion -notlike 'v2.0*') {
+            throw "Not a CLR 2.0 build: $($assembly.ImageRuntimeVersion); $core"
+          }
+          [Reflection.PortableExecutableKinds]$kind = [Reflection.PortableExecutableKinds]::ILOnly
+          [Reflection.ImageFileMachine]$machine = [Reflection.ImageFileMachine]::I386
+          $assembly.ManifestModule.GetPEKind([ref]$kind, [ref]$machine)
+          if ('${{ matrix.arch }}' -eq 'x86') {
+            if ($machine -ne [Reflection.ImageFileMachine]::I386 -or -not ($kind -band [Reflection.PortableExecutableKinds]::Required32Bit)) { throw "Wrong x86 PE flags: $kind $machine" }
+          } else {
+            if ($machine -ne [Reflection.ImageFileMachine]::AMD64 -or -not ($kind -band [Reflection.PortableExecutableKinds]::PE32Plus)) { throw "Wrong x64 PE flags: $kind $machine" }
+          }
+          Write-Host "PASS: $($assembly.ImageRuntimeVersion) $kind $machine"
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path package -Force | Out-Null
+          Copy-Item dist/SteamWebNativeMemory.exe "package/SteamWebNativeMemory-${{ matrix.arch }}.exe"
+          Copy-Item native-memory/README.md package/
+          Get-FileHash package/*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Out-File package/SHA256.txt -Encoding ascii
+          New-Item -ItemType Directory -Path output -Force | Out-Null
+          Compress-Archive -Path package/* -DestinationPath "output/SteamWeb-LegacyChromium-NativeMemory-v0.2.0-${{ matrix.arch }}.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SteamWeb-NativeMemory-v0.2.0-${{ matrix.arch }}
+          path: output/*.zip
+          if-no-files-found: error
+          retention-days: 30
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: SteamWeb-NativeMemory-v0.2.0-*
+          path: release
+          merge-multiple: true
+      - name: Publish v0.2.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view v0.2.0 >/dev/null 2>&1; then
+            echo "v0.2.0 already exists; leaving it unchanged."
+            exit 0
+          fi
+          test -f release/SteamWeb-LegacyChromium-NativeMemory-v0.2.0-x86.zip
+          test -f release/SteamWeb-LegacyChromium-NativeMemory-v0.2.0-x64.zip
+          gh release create v0.2.0 release/*.zip --target "$GITHUB_SHA" --title "SteamWeb NativeMemory v0.2.0" --notes-file native-memory/README.md
