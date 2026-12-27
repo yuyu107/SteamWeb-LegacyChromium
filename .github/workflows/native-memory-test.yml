@@ -1,7 +1,7 @@
-name: NativeMemory Win7 test build
+name: NativeMemory Win7 build and release
 on:
   push:
-    branches: [native-memory-build-test]
+    branches: [release-native-memory-v0.2.0, main]
     paths:
       - 'native-memory/**'
       - '.github/workflows/native-memory-test.yml'
@@ -29,6 +29,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $exe = (Resolve-Path 'dist/SteamWebNativeMemory.exe').Path
           $assembly = [Reflection.Assembly]::ReflectionOnlyLoadFrom($exe)
+          if ($assembly.GetName().Version.ToString() -ne "0.2.0.0") { throw "Unexpected assembly version" }
           $core = $assembly.GetReferencedAssemblies() | Where-Object { $_.Name -eq 'mscorlib' }
           if (-not $core -or $core.Version.Major -ne 2 -or $assembly.ImageRuntimeVersion -notlike 'v2.0*') {
             throw "Not a CLR 2.0 build: $($assembly.ImageRuntimeVersion); $core"
@@ -48,10 +49,38 @@ jobs:
           New-Item -ItemType Directory -Path package -Force | Out-Null
           Copy-Item dist/SteamWebNativeMemory.exe "package/SteamWebNativeMemory-${{ matrix.arch }}.exe"
           Copy-Item native-memory/README.md package/
-          Get-FileHash package/*.exe -Algorithm SHA256 | Format-List | Out-File package/SHA256.txt -Encoding utf8
+          Get-FileHash package/*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Out-File package/SHA256.txt -Encoding ascii
+          New-Item -ItemType Directory -Path output -Force | Out-Null
+          Compress-Archive -Path package/* -DestinationPath "output/SteamWeb-LegacyChromium-NativeMemory-v0.2.0-${{ matrix.arch }}.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: SteamWeb-NativeMemory-v0.2-test1-${{ matrix.arch }}
-          path: package/
+          name: SteamWeb-NativeMemory-v0.2.0-${{ matrix.arch }}
+          path: output/*.zip
           if-no-files-found: error
           retention-days: 30
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: SteamWeb-NativeMemory-v0.2.0-*
+          path: release
+          merge-multiple: true
+      - name: Publish v0.2.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view v0.2.0 >/dev/null 2>&1; then
+            echo "v0.2.0 already exists; leaving it unchanged."
+            exit 0
+          fi
+          test -f release/SteamWeb-LegacyChromium-NativeMemory-v0.2.0-x86.zip
+          test -f release/SteamWeb-LegacyChromium-NativeMemory-v0.2.0-x64.zip
+          gh release create v0.2.0 release/*.zip --target "$GITHUB_SHA" --title "SteamWeb NativeMemory v0.2.0" --notes-file native-memory/README.md
